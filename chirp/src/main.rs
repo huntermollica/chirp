@@ -1,7 +1,6 @@
 use chirp::vco as vco_mod;
 use std::f64::consts::TAU;
 
-use num_complex::Complex64;
 
 #[allow(unused)]
 fn main() {
@@ -29,14 +28,14 @@ fn main() {
     let angles = linspace(0.0, TAU, npts);
     let control: Vec<f64> = angles.iter().map(|&x| x.sin()).collect();
 
-    let cout: Vec<Complex64> = vco.cexp(&control);
+    let cout = vco.cexp(&control).expect("huh?");
     // println!("Time,Real,Imaginary");
     // for (sample, tval) in cout.iter().zip(&t) {
     //     println!("{:.5},{:.9},{:.9}", tval, sample.re, sample.im);
     // }
 
     
-    let out: Vec<f64> = vco.square(&control, 0.5);
+    let out = vco.square(&control, 0.5).expect("huh?");
     println!("Time,Square,Real,Imag");
     for ((tval, csample), sample) in t.iter().zip(&cout).zip(&out) {
         println!("{:.5},{:.9},{:.9},{:.9}", tval, sample, csample.re, csample.im);

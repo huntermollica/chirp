@@ -1,10 +1,42 @@
+use std::{fmt, error::Error};
+
 use num_complex::Complex;
 use num_traits::Float;
 
 use crate::phase_accumulator::PhaseAccumulator;
 
-
 #[derive(Debug)]
+pub enum VcoError {
+    InvalidSampleRate(f64),
+    NonFiniteCenterFreq(f64),
+    NonFiniteSensitivity(f64),
+    InvalidDutyCycle(f64),
+    LengthMismatch { control: usize, output: usize },
+    NonFiniteControl { index: usize },
+}
+
+impl fmt::Display for VcoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VcoError::InvalidSampleRate(v) => 
+                write!(f, "sample_rate_hz must be finite and > 0, got {v}"),
+            VcoError::NonFiniteCenterFreq(v) => 
+                write!(f, "center_freq must be finite, got {v}"),
+            VcoError::NonFiniteSensitivity(v) => 
+                write!(f, "sensitivity must be finite, got {v}"),
+            VcoError::InvalidDutyCycle(v) => 
+                write!(f, "duty_cycle must be between 0 and 1, inclusive, got {v}"),
+            VcoError::LengthMismatch {control, output} => 
+                write!(f, "control has {control} samples, but output has {output}"),
+            VcoError::NonFiniteControl {index} => 
+                write!(f, "control value at index {index} produced a non-finite frequency"),
+        }
+    }
+}
+
+impl Error for VcoError {}
+
+#[derive(Debug, Clone, Copy)]
 pub struct VcoConfig {
     pub center_freq: f64,
     pub sensitivity: f64,
@@ -18,6 +50,21 @@ impl Default for VcoConfig {
             sensitivity: 0.0,
             sample_rate_hz: 1.0
         }
+    }
+}
+
+impl VcoConfig {
+    pub fn validate(&self) -> Result<(), VcoError> {
+        if !(self.sample_rate_hz.is_finite() && self.sample_rate_hz > 0.0) {
+            return Err(VcoError::InvalidSampleRate(self.sample_rate_hz));
+        }
+        if !self.center_freq.is_finite() {
+            return Err(VcoError::NonFiniteCenterFreq(self.center_freq));
+        }
+        if !self.sensitivity.is_finite() {
+            return Err(VcoError::NonFiniteSensitivity(self.sensitivity));
+        }
+        Ok(())
     }
 }
 
@@ -65,21 +112,21 @@ impl Vco {
     pub fn sin<T: Float>(
         &mut self,
         control: &[T]
-    ) -> Vec<T> {
+    ) -> Result<Vec<T>, VcoError> {
         sin(control, &mut self.phase, &self.config)
     }
 
     pub fn cos<T: Float>(
         &mut self,
         control: &[T]
-    ) -> Vec<T> {
+    ) -> Result<Vec<T>, VcoError> {
         cos(control, &mut self.phase, &self.config)
     }
 
     pub fn cexp<T: Float>(
         &mut self,
         control: &[T]
-    ) -> Vec<Complex<T>> {
+    ) -> Result<Vec<Complex<T>>, VcoError> {
         cexp(control, &mut self.phase, &self.config)
     }
 
@@ -87,7 +134,7 @@ impl Vco {
         &mut self,
         control: &[T],
         duty_cycle: f64
-    ) -> Vec<T> {
+    ) -> Result<Vec<T>, VcoError> {
         square(control, &mut self.phase, &self.config, duty_cycle)
     }
 }
@@ -104,25 +151,22 @@ fn vco_impl_into<I: Float, O>(
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
     waveform: impl Fn(&PhaseAccumulator) -> O
-) {
-    // implementation details
-    assert_eq!(control.len(), output.len());
-    assert!(config.sample_rate_hz.is_finite() && config.sample_rate_hz > 0.0);
-    assert!(config.center_freq.is_finite());
-    assert!(config.sensitivity.is_finite());
+) -> Result<(), VcoError> {
+    if control.len() != output.len() {
+        return Err(VcoError::LengthMismatch { control: control.len(), output: output.len() });
+    }
+    config.validate()?;
 
-    for (&control_value, sample) in control.iter().zip(output.iter_mut()) {
-        let control_value = control_value.to_f64().expect("cannot convert control value to f64");
-        let frequency_hz =
-            config.center_freq + config.sensitivity * control_value;
-        let step_cycles = frequency_hz / config.sample_rate_hz;
-
-        assert!(step_cycles.is_finite());
-
-        // Output at the current phase, then advance to the next sample.
+    for (index, (&c, sample)) in control.iter().zip(output.iter_mut()).enumerate() {
+        let c = c.to_f64().ok_or(VcoError::NonFiniteControl { index })?;
+        let step_cycles = (config.center_freq + config.sensitivity * c) / config.sample_rate_hz;
+        if !step_cycles.is_finite() {
+            return Err(VcoError::NonFiniteControl { index });
+        }
         *sample = waveform(phase);
         phase.add_cycles(step_cycles);
     }
+    Ok(())
 }
 
 pub fn cexp_into<T: Float>(
@@ -130,20 +174,19 @@ pub fn cexp_into<T: Float>(
     output: &mut [Complex<T>],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) {
+) -> Result<(), VcoError> {
     let waveform = |p: &PhaseAccumulator| p.expj_as::<T>();
-    vco_impl_into(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn cexp<T: Float>(
     control: &[T],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) -> Vec<Complex<T>> {
-    let mut output
-        = vec![Complex::new(T::zero(), T::zero()); control.len()];
-    cexp_into(control, &mut output, phase, config);
-    output
+) -> Result<Vec<Complex<T>>, VcoError> {
+    let mut output = vec![Complex::new(T::zero(), T::zero()); control.len()];
+    cexp_into(control, &mut output, phase, config)?;
+    Ok(output)
 }
 
 pub fn sin_into<T: Float>(
@@ -151,19 +194,19 @@ pub fn sin_into<T: Float>(
     output: &mut [T],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) {
+) -> Result<(), VcoError> {
     let waveform = |p: &PhaseAccumulator| p.sin_as::<T>();
-    vco_impl_into(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn sin<T: Float>(
     control: &[T],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) -> Vec<T> {
+) -> Result<Vec<T>, VcoError> {
     let mut output = vec![T::zero(); control.len()];
-    sin_into(control, &mut output, phase, config);
-    output
+    sin_into(control, &mut output, phase, config)?;
+    Ok(output)
 }
 
 pub fn cos_into<T: Float>(
@@ -171,19 +214,19 @@ pub fn cos_into<T: Float>(
     output: &mut [T],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) {
+) -> Result<(), VcoError> {
     let waveform = |p: &PhaseAccumulator| p.cos_as::<T>();
-    vco_impl_into(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn cos<T: Float>(
     control: &[T],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
-) -> Vec<T> {
+) -> Result<Vec<T>, VcoError> {
     let mut output = vec![T::zero(); control.len()];
-    cos_into(control, &mut output, phase, config);
-    output
+    cos_into(control, &mut output, phase, config)?;
+    Ok(output)
 }
 
 pub fn square_into<T: Float>(
@@ -192,7 +235,7 @@ pub fn square_into<T: Float>(
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
     duty_cycle: f64
-) {
+) -> Result<(), VcoError> {
     assert!(
         duty_cycle.is_finite()
         && (0.0..=1.0).contains(&duty_cycle),
@@ -210,7 +253,7 @@ pub fn square_into<T: Float>(
         }
     };
 
-    vco_impl_into(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn square<T: Float>(
@@ -218,10 +261,10 @@ pub fn square<T: Float>(
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
     duty_cycle: f64
-) -> Vec<T> {
+) -> Result<Vec<T>, VcoError> {
     let mut output = vec![T::zero(); control.len()];
-    square_into(control, &mut output, phase, config, duty_cycle);
-    output
+    square_into(control, &mut output, phase, config, duty_cycle)?;
+    Ok(output)
 }
 
 // pub enum VcoSamples<T>{
