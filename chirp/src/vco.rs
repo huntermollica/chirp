@@ -98,7 +98,7 @@ impl Default for Vco {
     }
 }
 
-fn vco_impl_inplace<Tin: Float, Sample>(
+fn vco_impl_into<Tin: Float, Sample>(
     control: &[Tin],
     output: &mut [Sample],
     phase: &mut PhaseAccumulator,
@@ -125,14 +125,14 @@ fn vco_impl_inplace<Tin: Float, Sample>(
     }
 }
 
-pub fn cexp_inplace<Tin: Float, Tout: Float>(
+pub fn cexp_into<Tin: Float, Tout: Float>(
     control: &[Tin],
     output: &mut [Complex<Tout>],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
 ) {
     let waveform = |p: &PhaseAccumulator| p.expj_as::<Tout>();
-    vco_impl_inplace(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform);
 }
 
 pub fn cexp<Tin: Float, Tout: Float>(
@@ -142,18 +142,18 @@ pub fn cexp<Tin: Float, Tout: Float>(
 ) -> Vec<Complex<Tout>> {
     let mut output
         = vec![Complex::new(Tout::zero(), Tout::zero()); control.len()];
-    cexp_inplace(control, &mut output, phase, config);
+    cexp_into(control, &mut output, phase, config);
     output
 }
 
-pub fn sin_inplace<Tin: Float, Tout: Float>(
+pub fn sin_into<Tin: Float, Tout: Float>(
     control: &[Tin],
     output: &mut [Tout],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
 ) {
     let waveform = |p: &PhaseAccumulator| p.sin_as::<Tout>();
-    vco_impl_inplace(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform);
 }
 
 pub fn sin<Tin: Float, Tout: Float>(
@@ -162,18 +162,18 @@ pub fn sin<Tin: Float, Tout: Float>(
     config: &VcoConfig,
 ) -> Vec<Tout> {
     let mut output = vec![Tout::zero(); control.len()];
-    sin_inplace(control, &mut output, phase, config);
+    sin_into(control, &mut output, phase, config);
     output
 }
 
-pub fn cos_inplace<Tin: Float, Tout: Float>(
+pub fn cos_into<Tin: Float, Tout: Float>(
     control: &[Tin],
     output: &mut [Tout],
     phase: &mut PhaseAccumulator,
     config: &VcoConfig,
 ) {
     let waveform = |p: &PhaseAccumulator| p.cos_as::<Tout>();
-    vco_impl_inplace(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform);
 }
 
 pub fn cos<Tin: Float, Tout: Float>(
@@ -182,11 +182,11 @@ pub fn cos<Tin: Float, Tout: Float>(
     config: &VcoConfig,
 ) -> Vec<Tout> {
     let mut output = vec![Tout::zero(); control.len()];
-    cos_inplace(control, &mut output, phase, config);
+    cos_into(control, &mut output, phase, config);
     output
 }
 
-pub fn square_inplace<Tin: Float, Tout: Float>(
+pub fn square_into<Tin: Float, Tout: Float>(
     control: &[Tin],
     output: &mut [Tout],
     phase: &mut PhaseAccumulator,
@@ -210,7 +210,7 @@ pub fn square_inplace<Tin: Float, Tout: Float>(
         }
     };
 
-    vco_impl_inplace(control, output, phase, config, waveform);
+    vco_impl_into(control, output, phase, config, waveform);
 }
 
 pub fn square<Tin: Float, Tout: Float>(
@@ -220,7 +220,7 @@ pub fn square<Tin: Float, Tout: Float>(
     duty_cycle: f64
 ) -> Vec<Tout> {
     let mut output = vec![Tout::zero(); control.len()];
-    square_inplace(control, &mut output, phase, config, duty_cycle);
+    square_into(control, &mut output, phase, config, duty_cycle);
     output
 }
 

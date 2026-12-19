@@ -1,4 +1,4 @@
-use functions::vco as vco_mod;
+use chirp::vco as vco_mod;
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
