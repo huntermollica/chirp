@@ -1,0 +1,14 @@
+[package]
+name = "chirp-python"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "chirp_python"
+crate-type = ["cdylib"]
+
+[dependencies]
+chirp = { path = "../chirp" }
+pyo3 = { version = "*", features = ["extension-module"] }
+numpy = "*"
+num-complex = "0.4"
