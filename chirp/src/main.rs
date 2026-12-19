@@ -17,7 +17,7 @@ fn main() {
             sensitivity: sens,
             sample_rate_hz: fsamp
         }
-    );
+    ).expect("invalid vco config");
 
     let npts = (period * fsamp as f64).round() as usize;
     let t = linspace(0.0, period, npts);

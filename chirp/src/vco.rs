@@ -36,25 +36,29 @@ impl fmt::Display for VcoError {
 
 impl Error for VcoError {}
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VcoConfig {
     pub center_freq: f64,
     pub sensitivity: f64,
     pub sample_rate_hz: f64
 }
 
+impl VcoConfig {
+    pub const DEFAULT: Self = Self {
+        center_freq: 0.0,
+        sensitivity: 0.0,
+        sample_rate_hz: 1.0
+    };
+}
+
 impl Default for VcoConfig {
     fn default() -> Self {
-        Self {
-            center_freq: 0.0,
-            sensitivity: 0.0,
-            sample_rate_hz: 1.0
-        }
+        Self::DEFAULT
     }
 }
 
 impl VcoConfig {
-    pub fn validate(&self) -> Result<(), VcoError> {
+    pub const fn validate(&self) -> Result<(), VcoError> {
         if !(self.sample_rate_hz.is_finite() && self.sample_rate_hz > 0.0) {
             return Err(VcoError::InvalidSampleRate(self.sample_rate_hz));
         }
@@ -68,6 +72,8 @@ impl VcoConfig {
     }
 }
 
+const _: () = assert!(VcoConfig::DEFAULT.validate().is_ok());
+
 #[derive(Debug)]
 pub struct Vco {
     config: VcoConfig,
@@ -77,19 +83,15 @@ pub struct Vco {
 impl Vco {
     pub const fn new() -> Self {
         Self {
-            config: VcoConfig {
-                center_freq: 0.0,
-                sensitivity: 0.0,
-                sample_rate_hz: 1.0
-            },
-            phase: PhaseAccumulator::new()
+            config: VcoConfig::DEFAULT,
+            phase: PhaseAccumulator::new(),
         }
     }
 
-    pub const fn with_config(config: VcoConfig) -> Self {
-        Self {
-            config,
-            phase: PhaseAccumulator::new()
+    pub const fn with_config(config: VcoConfig) -> Result<Self, VcoError> {
+        match config.validate() {
+            Ok(()) => Ok(Self { config, phase: PhaseAccumulator::new() }),
+            Err(e) => Err(e),
         }
     }
 
@@ -105,8 +107,10 @@ impl Vco {
         &self.config
     }
 
-    pub fn set_config(&mut self, config: VcoConfig) {
-        self.config = config
+    pub fn set_config(&mut self, config: VcoConfig) -> Result<(), VcoError> {
+        config.validate()?;
+        self.config = config;
+        Ok(())
     }
 
     pub fn sin<T: Float>(
@@ -236,11 +240,10 @@ pub fn square_into<T: Float>(
     config: &VcoConfig,
     duty_cycle: f64
 ) -> Result<(), VcoError> {
-    assert!(
-        duty_cycle.is_finite()
-        && (0.0..=1.0).contains(&duty_cycle),
-        "duty_cycle must be between 0 and 1"
-    );
+
+    if !(duty_cycle.is_finite() && (0.0..=1.0).contains(&duty_cycle)) {
+        return Err(VcoError::InvalidDutyCycle(duty_cycle));
+    }
 
     const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
     let threshold =  (duty_cycle * TWO_POW_64).ceil() as u64;
@@ -267,30 +270,3 @@ pub fn square<T: Float>(
     Ok(output)
 }
 
-// pub enum VcoSamples<T>{
-//     Real(Vec<T>),
-//     Complex(Vec<Complex<T>>)
-// }
-//
-// pub enum VcoOutput {
-//     Sine,
-//     Cosine,
-//     ComplexExponential,
-//     // Square(f64)
-// }
-//
-// pub fn vco<Tin: Float, Tout: Float>(
-//     control: &[Tin],
-//     phase: &mut PhaseAccumulator,
-//     config: &VcoConfig,
-//     mode: &VcoOutput
-// ) -> VcoSamples<Tout> {
-//     match mode {
-//         VcoOutput::Sine =>
-//             VcoSamples::Real(sin(control, phase, config)),
-//         VcoOutput::Cosine =>
-//             VcoSamples::Real(cos(control, phase, config)),
-//         VcoOutput::ComplexExponential =>
-//             VcoSamples::Complex(cexp(control, phase, config))
-//     }
-// }
