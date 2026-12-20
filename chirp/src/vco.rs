@@ -3,7 +3,7 @@ use std::{fmt, error::Error};
 use num_complex::Complex;
 use num_traits::Float;
 
-use crate::phase_accumulator::PhaseAccumulator;
+use crate::phase::Phase;
 
 #[derive(Debug)]
 pub enum VcoError {
@@ -77,29 +77,29 @@ const _: () = assert!(VcoConfig::DEFAULT.validate().is_ok());
 #[derive(Debug)]
 pub struct Vco {
     config: VcoConfig,
-    phase: PhaseAccumulator
+    phase: Phase
 }
 
 impl Vco {
     pub const fn new() -> Self {
         Self {
             config: VcoConfig::DEFAULT,
-            phase: PhaseAccumulator::new(),
+            phase: Phase::new(),
         }
     }
 
     pub const fn with_config(config: VcoConfig) -> Result<Self, VcoError> {
         match config.validate() {
-            Ok(()) => Ok(Self { config, phase: PhaseAccumulator::new() }),
+            Ok(()) => Ok(Self { config, phase: Phase::new() }),
             Err(e) => Err(e),
         }
     }
 
-    pub fn phase(&self) -> &PhaseAccumulator {
+    pub fn phase(&self) -> &Phase {
         &self.phase
     }
 
-    pub fn set_phase(&mut self, phase: PhaseAccumulator) {
+    pub fn set_phase(&mut self, phase: Phase) {
         self.phase = phase;
     }
 
@@ -152,9 +152,9 @@ impl Default for Vco {
 fn vco_impl_into<I: Float, O>(
     control: &[I],
     output: &mut [O],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
-    waveform: impl Fn(&PhaseAccumulator) -> O
+    waveform: impl Fn(&Phase) -> O
 ) -> Result<(), VcoError> {
     if control.len() != output.len() {
         return Err(VcoError::LengthMismatch { control: control.len(), output: output.len() });
@@ -176,16 +176,16 @@ fn vco_impl_into<I: Float, O>(
 pub fn cexp_into<T: Float>(
     control: &[T],
     output: &mut [Complex<T>],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<(), VcoError> {
-    let waveform = |p: &PhaseAccumulator| p.expj_as::<T>();
+    let waveform = |p: &Phase| p.expj_as::<T>();
     vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn cexp<T: Float>(
     control: &[T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<Vec<Complex<T>>, VcoError> {
     let mut output = vec![Complex::new(T::zero(), T::zero()); control.len()];
@@ -196,16 +196,16 @@ pub fn cexp<T: Float>(
 pub fn sin_into<T: Float>(
     control: &[T],
     output: &mut [T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<(), VcoError> {
-    let waveform = |p: &PhaseAccumulator| p.sin_as::<T>();
+    let waveform = |p: &Phase| p.sin_as::<T>();
     vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn sin<T: Float>(
     control: &[T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<Vec<T>, VcoError> {
     let mut output = vec![T::zero(); control.len()];
@@ -216,16 +216,16 @@ pub fn sin<T: Float>(
 pub fn cos_into<T: Float>(
     control: &[T],
     output: &mut [T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<(), VcoError> {
-    let waveform = |p: &PhaseAccumulator| p.cos_as::<T>();
+    let waveform = |p: &Phase| p.cos_as::<T>();
     vco_impl_into(control, output, phase, config, waveform)
 }
 
 pub fn cos<T: Float>(
     control: &[T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
 ) -> Result<Vec<T>, VcoError> {
     let mut output = vec![T::zero(); control.len()];
@@ -236,7 +236,7 @@ pub fn cos<T: Float>(
 pub fn square_into<T: Float>(
     control: &[T],
     output: &mut [T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
     duty_cycle: f64
 ) -> Result<(), VcoError> {
@@ -248,7 +248,7 @@ pub fn square_into<T: Float>(
     const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
     let threshold =  (duty_cycle * TWO_POW_64).ceil() as u64;
 
-    let waveform = |p: &PhaseAccumulator| {
+    let waveform = |p: &Phase| {
         if duty_cycle == 1.0 || p.raw() < threshold {
             T::one()
         } else {
@@ -261,7 +261,7 @@ pub fn square_into<T: Float>(
 
 pub fn square<T: Float>(
     control: &[T],
-    phase: &mut PhaseAccumulator,
+    phase: &mut Phase,
     config: &VcoConfig,
     duty_cycle: f64
 ) -> Result<Vec<T>, VcoError> {

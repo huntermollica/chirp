@@ -54,7 +54,7 @@ fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
 }
 
 // pub mod phase_accumulator;
-// pub use phase_accumulator::PhaseAccumulator;
+// pub use phase_accumulator::Phase;
 
 // pub mod vco;
 // pub use vco::vco;
@@ -63,7 +63,7 @@ fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
 
 
 // fn main() {
-//     let mut pa = PhaseAccumulator::new();
+//     let mut pa = Phase::new();
 
 //     println!("Phase = {:.6} degrees", pa.degrees());
 

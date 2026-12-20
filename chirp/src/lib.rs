@@ -1,4 +1,4 @@
-pub mod phase_accumulator;
-pub use phase_accumulator::PhaseAccumulator;
+pub mod phase;
+pub use phase::Phase;
 
 pub mod vco;

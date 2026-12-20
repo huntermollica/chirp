@@ -35,11 +35,11 @@ fn cycles_to_raw(cycles: f64) -> u64 {
 }
 
 #[derive(Debug, Clone, Default)] // Clone, Copy, Debug, Default, PartialEq, Eq, Hash all work
-pub struct PhaseAccumulator {
+pub struct Phase {
     phase: u64,
 }
 
-impl PhaseAccumulator {
+impl Phase {
     pub const fn new() -> Self {
         Self { phase: 0 }
     }
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn quarter_turns_wrap_exactly() {
-        let mut p = PhaseAccumulator::new();
+        let mut p = Phase::new();
         for _ in 0..4 {
             p.add_cycles(0.25);
         }
@@ -196,13 +196,13 @@ mod tests {
     #[test]
     fn set_raw_works() {
         let raw_phase = 123456_u64;
-        let p = PhaseAccumulator::from_raw(raw_phase);
+        let p = Phase::from_raw(raw_phase);
         assert_eq!(p.raw(), raw_phase);
     }
 
     #[test]
     fn negative_wraps_into_range() {
-        let mut p = PhaseAccumulator::new();
+        let mut p = Phase::new();
         p.add_cycles(-0.25);
         assert_eq!(p.cycles(), 0.75);
         p.add_degrees(-450); // i32 works via Into<f64>
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn units_agree() {
-        let mut p = PhaseAccumulator::new();
+        let mut p = Phase::new();
         p.add_radians(PI);
         assert_eq!(p.cycles(), 0.5);
         p.add_degrees(90.0f32);
@@ -222,20 +222,20 @@ mod tests {
 
     #[test]
     fn tiny_negative_keeps_precision() {
-        let p = PhaseAccumulator::from_cycles(-1e-18);
+        let p = Phase::from_cycles(-1e-18);
         // ~ -1e-18 * 2^64 = -18.4 -> -18 counts
         assert_eq!(p.raw(), 0u64.wrapping_sub(18));
     }
 
     #[test]
     fn cycles_never_reaches_one() {
-        let p = PhaseAccumulator::from_raw(u64::MAX);
+        let p = Phase::from_raw(u64::MAX);
         assert!(p.cycles() < 1.0);
     }
 
     #[test]
     fn table_index_top_bits() {
-        let p = PhaseAccumulator::from_cycles(0.5);
+        let p = Phase::from_cycles(0.5);
         assert_eq!(p.table_index(10), 512);
     }
 }
