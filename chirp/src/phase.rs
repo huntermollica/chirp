@@ -9,6 +9,7 @@
 //! integer increment once and then only does exact integer adds per sample.
 
 use std::f64::consts::TAU;
+use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 use num_complex::{Complex64, Complex};
 use num_traits::{Float, NumCast};
@@ -34,12 +35,46 @@ fn cycles_to_raw(cycles: f64) -> u64 {
     }
 }
 
-#[derive(Debug, Clone, Default)] // Clone, Copy, Debug, Default, PartialEq, Eq, Hash all work
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Phase {
     phase: u64,
 }
 
+impl Add for Phase {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self { phase: self.phase.wrapping_add(rhs.phase) }
+    }
+}
+
+impl Sub for Phase {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self { phase: self.phase.wrapping_sub(rhs.phase)}
+    }
+}
+
+impl Neg for Phase {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self { phase: self.phase.wrapping_neg() }
+    }
+}
+
+impl AddAssign for Phase {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign for Phase {
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+
 impl Phase {
+    // ---- creating
     pub const fn new() -> Self {
         Self { phase: 0 }
     }
@@ -62,49 +97,49 @@ impl Phase {
 
     // ---- reading -----------------------------------------------------------
 
-    pub const fn raw(&self) -> u64 {
+    pub const fn raw(self) -> u64 {
         self.phase
     }
 
     /// Phase in cycles, guaranteed in [0, 1).
     /// Takes the top 53 bits so the result can never round up to 1.0.
-    pub fn cycles(&self) -> f64 {
+    pub fn cycles(self) -> f64 {
         (self.phase >> 11) as f64 * INV_2_53
     }
 
-    pub fn radians(&self) -> f64 {
+    pub fn radians(self) -> f64 {
         self.cycles() * TAU
     }
 
-    pub fn degrees(&self) -> f64 {
+    pub fn degrees(self) -> f64 {
         self.cycles() * 360.0
     }
 
-    pub fn expj(&self) -> Complex64 {
+    pub fn expj(self) -> Complex64 {
         Complex64::cis(self.radians())
     }
 
     /// Top `bits` bits of the phase, e.g. as an index into a 2^bits sine table.
-    pub fn table_index(&self, bits: u32) -> usize {
+    pub fn table_index(self, bits: u32) -> usize {
         assert!((1..=usize::BITS.min(64)).contains(&bits));
         (self.phase >> (64 - bits)) as usize
     }
 
-    pub fn sin_cos(&self) -> (f64, f64) {
+    pub fn sin_cos(self) -> (f64, f64) {
         self.radians().sin_cos()
     }
 
-    pub fn sin_as<T: Float>(&self) -> T {
+    pub fn sin_as<T: Float>(self) -> T {
         <T as NumCast>::from(self.radians().sin())
             .expect("cannot convert sine to requested float type")
     }
 
-    pub fn cos_as<T: Float>(&self) -> T {
+    pub fn cos_as<T: Float>(self) -> T {
         <T as NumCast>::from(self.radians().cos())
             .expect("cannot convert cosine to requested float type")
     }
 
-    pub fn cycles_as<T: Float>(&self) -> T {
+    pub fn cycles_as<T: Float>(self) -> T {
         let cycles = <T as NumCast>::from(self.cycles())
             .expect("cannot convert phase cycles to requested float type");
         let one = T::one();
@@ -119,7 +154,7 @@ impl Phase {
         cycles
     }
 
-    pub fn radians_as<T: Float>(&self) -> T {
+    pub fn radians_as<T: Float>(self) -> T {
         let radians = <T as NumCast>::from(self.radians())
             .expect("cannot convert phase radians to requested float type");
         let tau = <T as NumCast>::from(TAU)
@@ -128,7 +163,7 @@ impl Phase {
         if radians >= tau { T::zero() } else { radians }
     }
 
-    pub fn degrees_as<T: Float>(&self) -> T {
+    pub fn degrees_as<T: Float>(self) -> T {
         let degrees = <T as NumCast>::from(self.degrees())
             .expect("cannot convert phase degrees to requested float type");
         let full_rotation = <T as NumCast>::from(360.0_f64)
@@ -141,7 +176,7 @@ impl Phase {
         }
     }
 
-    pub fn expj_as<T: Float>(&self) -> Complex<T> {
+    pub fn expj_as<T: Float>(self) -> Complex<T> {
         let value = self.expj();
 
         Complex::new(
@@ -154,7 +189,7 @@ impl Phase {
 
     /// Exact integer add with wraparound. Everything else funnels into this.
     pub fn add_raw(&mut self, delta: u64) {
-        self.phase = self.phase.wrapping_add(delta);
+        self.phase += delta; //= self.phase.wrapping_add(delta);
     }
 
     pub fn add_cycles(&mut self, cycles: impl Into<f64>) {
@@ -175,6 +210,12 @@ impl Phase {
 
     pub fn reset(&mut self) {
         self.phase = 0;
+    }
+
+    // ---- comparing
+    pub fn diff_cycles(self, other: Self) -> f64 {
+        let d = (self - other).phase as i64;
+        d as f64 / SCALE
     }
 }
 

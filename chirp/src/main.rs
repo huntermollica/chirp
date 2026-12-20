@@ -19,7 +19,7 @@ fn main() {
         }
     ).expect("invalid vco config");
 
-    let npts = (period * fsamp as f64).round() as usize;
+    let npts = (period * fsamp).round() as usize;
     let t = linspace(0.0, period, npts);
     let idx: Vec<i64> = (0..(npts as i64)).collect();
     
