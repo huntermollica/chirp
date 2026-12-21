@@ -1,14 +1,13 @@
-//! Fixed-point phase accumulator (NCO-style).
+//! Fixed-point phase / phase accumulator
 //!
 //! The phase lives in a `u64` where the full range [0, 2^64) maps to one cycle
-//! [0, 1). Wraparound is exact and free via `wrapping_add`, and resolution is a
-//! uniform 2^-64 cycle everywhere in the cycle.
-//!
-//! Float inputs are converted to the integer domain once per call. For a
-//! fixed-frequency oscillator, use `Nco`, which converts the frequency to an
-//! integer increment once and then only does exact integer adds per sample.
+//! [0, 1). Float inputs are converted to the integer domain. Wraparound is
+//! exact and free via `wrapping_add`, and resolution is a uniform 2^-64 cycle
+//! everywhere in the cycle.
+//! 
 
 use std::f64::consts::TAU;
+use std::fmt;
 use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 
@@ -25,15 +24,15 @@ const INV_2_53: f64 = 1.0 / 9_007_199_254_740_992.0;
 #[non_exhaustive]
 pub enum PhaseError {
     #[error("phase must be finite, got {0}")]
-    NonFinitePhase(f64)
+    NonFinite(f64)
 
 }
 
 /// Convert any number of cycles (positive, negative, or > 1) to a raw phase
 /// delta, modulo one cycle, rounded to the nearest 2^-64 cycle.
-fn cycles_to_raw(cycles: f64) -> Result<u64, PhaseError> {
+const fn cycles_to_raw(cycles: f64) -> Result<u64, PhaseError> {
     if !cycles.is_finite() {
-        return Err(PhaseError::NonFinitePhase(cycles));
+        return Err(PhaseError::NonFinite(cycles));
     }
     // Work on the magnitude so small negative values keep full precision
     // (c - c.floor() would round -1e-30 to exactly 1.0).
@@ -47,29 +46,47 @@ fn cycles_to_raw(cycles: f64) -> Result<u64, PhaseError> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+/// Cast a bounded, phase-derived `f64` into `T`.
+///
+/// Every value passed here is finite and has magnitude at most 360 (a sine,
+/// cosine, cycle count, angle, or full-rotation constant), so the conversion
+/// cannot fail for `f32` or `f64`.
+#[inline]
+fn cast<T: Float>(x: f64) -> T {
+    <T as NumCast>::from(x)
+        .expect("phase-derived values (|x| <= 360) should fit in any Float type")
+}
+
+#[must_use]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Phase {
-    phase: u64,
+    raw: u64,
+}
+
+impl fmt::Debug for Phase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Phase({} cycles, raw={:#018x})", self.cycles(), self.raw)
+    }
 }
 
 impl Add for Phase {
     type Output = Self;
     fn add(self, rhs: Self) -> Self {
-        Self { phase: self.phase.wrapping_add(rhs.phase) }
+        Self { raw: self.raw.wrapping_add(rhs.raw) }
     }
 }
 
 impl Sub for Phase {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self {
-        Self { phase: self.phase.wrapping_sub(rhs.phase)}
+        Self { raw: self.raw.wrapping_sub(rhs.raw)}
     }
 }
 
 impl Neg for Phase {
     type Output = Self;
     fn neg(self) -> Self {
-        Self { phase: self.phase.wrapping_neg() }
+        Self { raw: self.raw.wrapping_neg() }
     }
 }
 
@@ -86,22 +103,26 @@ impl SubAssign for Phase {
 }
 
 impl Phase {
+    //
+    pub const ZERO: Self = Self::from_raw(0);
+
     // ---- creating
     pub const fn new() -> Self {
-        Self { phase: 0 }
+        Self { raw: 0 }
     }
 
     pub const fn from_raw(raw: u64) -> Self {
-        Self { phase: raw }
+        Self { raw }
     }
 
     pub fn try_from_cycles(cycles: impl Into<f64>) -> Result<Self, PhaseError> {
         let raw = cycles_to_raw(cycles.into())?;
-        Ok(Self { phase: raw })
+        Ok(Self { raw })
     }
 
+    #[track_caller]
     pub fn from_cycles(cycles: impl Into<f64>) -> Self {
-        Self::try_from_cycles(cycles).expect("phase must be finite")
+        Self::try_from_cycles(cycles).expect("cycles should be finite")
     }
 
     pub fn try_from_radians(radians: impl Into<f64>) -> Result<Self, PhaseError> {
@@ -109,8 +130,9 @@ impl Phase {
         Self::try_from_cycles(cycles)
     }
 
+    #[track_caller]
     pub fn from_radians(radians: impl Into<f64>) -> Self {
-        Self::try_from_radians(radians).expect("phase must be finite")
+        Self::try_from_radians(radians).expect("radians should be finite")
     }
 
     pub fn try_from_degrees(degrees: impl Into<f64>) -> Result<Self, PhaseError> {
@@ -118,20 +140,21 @@ impl Phase {
         Self::try_from_cycles(cycles)
     }
 
+    #[track_caller]
     pub fn from_degrees(degrees: impl Into<f64>) -> Self {
-        Self::try_from_degrees(degrees).expect("phase must be finite")
+        Self::try_from_degrees(degrees).expect("degrees should be finite")
     }
 
     // ---- reading -----------------------------------------------------------
 
     pub const fn raw(self) -> u64 {
-        self.phase
+        self.raw
     }
 
     /// Phase in cycles, guaranteed in [0, 1).
     /// Takes the top 53 bits so the result can never round up to 1.0.
     pub fn cycles(self) -> f64 {
-        (self.phase >> 11) as f64 * INV_2_53
+        (self.raw >> 11) as f64 * INV_2_53
     }
 
     pub fn radians(self) -> f64 {
@@ -147,9 +170,14 @@ impl Phase {
     }
 
     /// Top `bits` bits of the phase, e.g. as an index into a 2^bits sine table.
+    #[track_caller]
     pub fn table_index(self, bits: u32) -> usize {
-        assert!((1..=usize::BITS.min(64)).contains(&bits));
-        (self.phase >> (64 - bits)) as usize
+        assert!(
+            (1..=usize::BITS.min(64)).contains(&bits),
+            "bits must be in 1..={}",
+            usize::BITS.min(64)
+        );
+        (self.raw >> (64 - bits)) as usize
     }
 
     pub fn sin_cos(self) -> (f64, f64) {
@@ -157,18 +185,15 @@ impl Phase {
     }
 
     pub fn sin_as<T: Float>(self) -> T {
-        <T as NumCast>::from(self.radians().sin())
-            .expect("cannot convert sine to requested float type")
+        cast(self.radians().sin())
     }
 
     pub fn cos_as<T: Float>(self) -> T {
-        <T as NumCast>::from(self.radians().cos())
-            .expect("cannot convert cosine to requested float type")
+        cast(self.radians().cos())
     }
 
     pub fn cycles_as<T: Float>(self) -> T {
-        let cycles = <T as NumCast>::from(self.cycles())
-            .expect("cannot convert phase cycles to requested float type");
+        let cycles: T = cast(self.cycles());
         let one = T::one();
 
         let cycles = if cycles >= one {
@@ -182,19 +207,15 @@ impl Phase {
     }
 
     pub fn radians_as<T: Float>(self) -> T {
-        let radians = <T as NumCast>::from(self.radians())
-            .expect("cannot convert phase radians to requested float type");
-        let tau = <T as NumCast>::from(TAU)
-            .expect("cannot convert TAU to requested float type");
+        let radians: T = cast(self.radians());
+        let tau: T = cast(TAU);
 
         if radians >= tau { T::zero() } else { radians }
     }
 
     pub fn degrees_as<T: Float>(self) -> T {
-        let degrees = <T as NumCast>::from(self.degrees())
-            .expect("cannot convert phase degrees to requested float type");
-        let full_rotation = <T as NumCast>::from(360.0_f64)
-            .expect("cannot convert 360 degrees to requested float type");
+        let degrees: T = cast(self.degrees());
+        let full_rotation: T = cast(360.0);
 
         if degrees >= full_rotation {
             T::zero()
@@ -206,17 +227,14 @@ impl Phase {
     pub fn expj_as<T: Float>(self) -> Complex<T> {
         let value = self.expj();
 
-        Complex::new(
-            <T as NumCast>::from(value.re).expect("cannot convert real component"),
-            <T as NumCast>::from(value.im).expect("cannot convert imaginary component"),
-        )
+        Complex::new(cast(value.re), cast(value.im))
     }
 
     // ---- modifying ---------------------------------------------------------
 
     /// Exact integer add with wraparound. Everything else funnels into this.
     pub fn add_raw(&mut self, delta: u64) {
-        self.phase = self.phase.wrapping_add(delta);
+        self.raw = self.raw.wrapping_add(delta);
     }
 
     pub fn try_add_cycles(&mut self, cycles: impl Into<f64>) -> Result<(), PhaseError> {
@@ -225,47 +243,34 @@ impl Phase {
         Ok(())
     }
 
+    #[track_caller]
     pub fn add_cycles(&mut self, cycles: impl Into<f64>) {
-        self.try_add_cycles(cycles).expect("could not add cycles");
+        self.try_add_cycles(cycles).expect("cycles should be finite");
     }
 
     pub fn try_add_radians(&mut self, radians: impl Into<f64>) -> Result<(), PhaseError> {
         let cycles = radians.into() / TAU;
-        self.try_add_cycles(cycles)?;
-        Ok(())
+        self.try_add_cycles(cycles)
     }
 
+    #[track_caller]
     pub fn add_radians(&mut self, radians: impl Into<f64>) {
-        self.try_add_radians(radians).expect("could not add radians");
+        self.try_add_radians(radians).expect("radians should be finite");
     }
 
     pub fn try_add_degrees(&mut self, degrees: impl Into<f64>) -> Result<(), PhaseError> {
         let cycles = degrees.into() / 360.0;
-        self.try_add_cycles(cycles)?;
-        Ok(())
+        self.try_add_cycles(cycles)
     }
 
+    #[track_caller]
     pub fn add_degrees(&mut self, degrees: impl Into<f64>) {
-        self.try_add_degrees(degrees).expect("could not add degrees");
-    }
-
-    pub fn try_set_cycles(&mut self, cycles: impl Into<f64>) -> Result<(), PhaseError> {
-        let raw = cycles_to_raw(cycles.into())?;
-        self.phase = raw;
-        Ok(())
-    }
-
-    pub fn set_cycles(&mut self, cycles: impl Into<f64>) {
-        self.try_set_cycles(cycles).expect("could not set cycles");
-    }
-
-    pub fn reset(&mut self) {
-        self.phase = 0;
+        self.try_add_degrees(degrees).expect("degrees should be finite");
     }
 
     // ---- comparing
     pub fn diff_cycles(self, other: Self) -> f64 {
-        let d = (self - other).phase as i64;
+        let d = (self - other).raw as i64;
         d as f64 / SCALE
     }
 }
