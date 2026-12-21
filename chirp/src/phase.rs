@@ -11,6 +11,8 @@
 use std::f64::consts::TAU;
 use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
+
+use thiserror::Error;
 use num_complex::{Complex64, Complex};
 use num_traits::{Float, NumCast};
 
@@ -19,19 +21,29 @@ const SCALE: f64 = 18_446_744_073_709_551_616.0;
 /// 2^-53, used for the u64 -> f64 conversion back to cycles.
 const INV_2_53: f64 = 1.0 / 9_007_199_254_740_992.0;
 
+#[derive(Error, Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum PhaseError {
+    #[error("phase must be finite, got {0}")]
+    NonFinitePhase(f64)
+
+}
+
 /// Convert any number of cycles (positive, negative, or > 1) to a raw phase
 /// delta, modulo one cycle, rounded to the nearest 2^-64 cycle.
-fn cycles_to_raw(cycles: f64) -> u64 {
-    assert!(cycles.is_finite(), "phase must be finite, got {cycles}");
+fn cycles_to_raw(cycles: f64) -> Result<u64, PhaseError> {
+    if !cycles.is_finite() {
+        return Err(PhaseError::NonFinitePhase(cycles));
+    }
     // Work on the magnitude so small negative values keep full precision
     // (c - c.floor() would round -1e-30 to exactly 1.0).
     let frac = cycles.abs().fract(); // exact
     let scaled = (frac * SCALE).round(); // multiply by 2^64 is exact; round once
     let raw = if scaled >= SCALE { 0 } else { scaled as u64 };
     if cycles.is_sign_negative() {
-        raw.wrapping_neg()
+        Ok(raw.wrapping_neg())
     } else {
-        raw
+        Ok(raw)
     }
 }
 
@@ -83,16 +95,31 @@ impl Phase {
         Self { phase: raw }
     }
 
+    pub fn try_from_cycles(cycles: impl Into<f64>) -> Result<Self, PhaseError> {
+        let raw = cycles_to_raw(cycles.into())?;
+        Ok(Self { phase: raw })
+    }
+
     pub fn from_cycles(cycles: impl Into<f64>) -> Self {
-        Self { phase: cycles_to_raw(cycles.into()) }
+        Self::try_from_cycles(cycles).expect("phase must be finite")
+    }
+
+    pub fn try_from_radians(radians: impl Into<f64>) -> Result<Self, PhaseError> {
+        let cycles = radians.into() / TAU;
+        Self::try_from_cycles(cycles)
     }
 
     pub fn from_radians(radians: impl Into<f64>) -> Self {
-        Self::from_cycles(radians.into() / TAU)
+        Self::try_from_radians(radians).expect("phase must be finite")
+    }
+
+    pub fn try_from_degrees(degrees: impl Into<f64>) -> Result<Self, PhaseError> {
+        let cycles = degrees.into() / 360.0;
+        Self::try_from_cycles(cycles)
     }
 
     pub fn from_degrees(degrees: impl Into<f64>) -> Self {
-        Self::from_cycles(degrees.into() / 360.0)
+        Self::try_from_degrees(degrees).expect("phase must be finite")
     }
 
     // ---- reading -----------------------------------------------------------
@@ -189,23 +216,47 @@ impl Phase {
 
     /// Exact integer add with wraparound. Everything else funnels into this.
     pub fn add_raw(&mut self, delta: u64) {
-        self.phase += delta; //= self.phase.wrapping_add(delta);
+        self.phase = self.phase.wrapping_add(delta);
+    }
+
+    pub fn try_add_cycles(&mut self, cycles: impl Into<f64>) -> Result<(), PhaseError> {
+        let raw = cycles_to_raw(cycles.into())?;
+        self.add_raw(raw);
+        Ok(())
     }
 
     pub fn add_cycles(&mut self, cycles: impl Into<f64>) {
-        self.add_raw(cycles_to_raw(cycles.into()));
+        self.try_add_cycles(cycles).expect("could not add cycles");
+    }
+
+    pub fn try_add_radians(&mut self, radians: impl Into<f64>) -> Result<(), PhaseError> {
+        let cycles = radians.into() / TAU;
+        self.try_add_cycles(cycles)?;
+        Ok(())
     }
 
     pub fn add_radians(&mut self, radians: impl Into<f64>) {
-        self.add_cycles(radians.into() / TAU);
+        self.try_add_radians(radians).expect("could not add radians");
+    }
+
+    pub fn try_add_degrees(&mut self, degrees: impl Into<f64>) -> Result<(), PhaseError> {
+        let cycles = degrees.into() / 360.0;
+        self.try_add_cycles(cycles)?;
+        Ok(())
     }
 
     pub fn add_degrees(&mut self, degrees: impl Into<f64>) {
-        self.add_cycles(degrees.into() / 360.0);
+        self.try_add_degrees(degrees).expect("could not add degrees");
+    }
+
+    pub fn try_set_cycles(&mut self, cycles: impl Into<f64>) -> Result<(), PhaseError> {
+        let raw = cycles_to_raw(cycles.into())?;
+        self.phase = raw;
+        Ok(())
     }
 
     pub fn set_cycles(&mut self, cycles: impl Into<f64>) {
-        self.phase = cycles_to_raw(cycles.into());
+        self.try_set_cycles(cycles).expect("could not set cycles");
     }
 
     pub fn reset(&mut self) {
@@ -278,5 +329,32 @@ mod tests {
     fn table_index_top_bits() {
         let p = Phase::from_cycles(0.5);
         assert_eq!(p.table_index(10), 512);
+    }
+
+    #[test]
+    fn constructors_respect_units() {
+        assert_eq!(Phase::from_degrees(90.0).cycles(), 0.25);
+        assert_eq!(Phase::from_radians(PI).cycles(), 0.5);
+    }
+
+    #[test]
+    fn non_finite_is_rejected() {
+        assert!(Phase::try_from_cycles(f64::NAN).is_err());
+        assert!(Phase::try_from_degrees(f64::INFINITY).is_err());
+        let mut p = Phase::new();
+        assert!(p.try_add_radians(f64::NEG_INFINITY).is_err());
+        assert_eq!(p.raw(), 0); // unchanged on error
+    }
+
+    #[test]
+    fn ops_and_diff() {
+        // Dyadic values are exact in both f64 and the 2^-64 grid, so == is fair.
+        let a = Phase::from_cycles(0.875);
+        let b = Phase::from_cycles(0.25);
+        assert_eq!(a + b, Phase::from_cycles(0.125)); // wraps past 1.0
+        assert_eq!(b - a, Phase::from_cycles(0.375)); // wraps below 0.0
+        assert_eq!(b.diff_cycles(a), 0.375); // short way round, not -0.625
+        assert_eq!(a.diff_cycles(b), -0.375);
+        assert_eq!(-Phase::from_cycles(0.25), Phase::from_cycles(0.75));
     }
 }
