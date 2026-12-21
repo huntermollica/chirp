@@ -9,6 +9,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 chirp = { path = "../chirp" }
-pyo3 = { version = "*", features = ["extension-module"] }
-numpy = "*"
+pyo3 = "0.30"
+numpy = "0.30"
 num-complex = "0.4"
